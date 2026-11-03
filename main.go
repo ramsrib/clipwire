@@ -5,23 +5,29 @@ import (
 	"os"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
-const usage = `clipwire — paste clipboard images into a program on a remote host over SSH.
+const usage = `clipwire: paste laptop clipboard images on a remote host over SSH.
 
 Usage:
-  clipwire serve [--socket PATH]
-        Run the clipboard daemon (on the laptop). Reads the clipboard as PNG
-        and serves it over a unix socket.
-        --socket  socket to listen on
-                  (default: $CLIPWIRE_SOCKET, else $HOME/.clipwire.sock)
+  clipwire serve [--socket PATH] [--tunnels PATH] [--remote-socket PATH]
+        Run the macOS clipboard daemon and supervise session-owned SSH tunnels.
+        --socket         listen socket ($CLIPWIRE_SOCKET or ~/.clipwire.sock)
+        --tunnels        one ssh alias per line ($CLIPWIRE_TUNNELS or
+                         ~/.config/clipwire/tunnels); missing = no tunnels
+        --remote-socket  target socket (default /tmp/clipwire.sock)
 
-  clipwire pull [--socket PATH] [--dir DIR]
-        Fetch the clipboard image over the SSH reverse-tunnel (on the remote),
-        save it to a unique PNG, and print the absolute path on stdout.
-        --socket  socket to connect to
-                  (default: $CLIPWIRE_SOCKET, else /tmp/clipwire.sock)
-        --dir     directory for the saved PNG (default: system temp dir)
+  clipwire pull [--socket PATH] [--dir DIR] [-v]
+        Fetch the laptop clipboard PNG and print its saved absolute path.
+        --socket  connect socket ($CLIPWIRE_SOCKET or /tmp/clipwire.sock)
+        --dir     directory for the PNG (default system temp directory)
+        -v        print socket metadata and stage timings to stderr
+
+  clipwire doctor [--image] [--json] [--socket PATH] [--remote-socket PATH]
+                  [--tunnels PATH]
+        Diagnose laptop and target sockets, daemon health, and tunnels.
+        --image   also read the clipboard (otherwise diagnostics never read it)
+        --json    print checks as JSON
 
   clipwire --version
   clipwire --help
@@ -39,6 +45,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, "clipwire serve:", err)
 			os.Exit(1)
 		}
+	case "_tunnel-exec":
+		os.Exit(runTunnelExec(args[1:]))
+	case "doctor":
+		os.Exit(runDoctor(args[1:]))
 	case "pull":
 		runPull(args[1:]) // manages its own exit codes
 	case "--version", "-v", "version":
