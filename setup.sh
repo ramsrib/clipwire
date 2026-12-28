@@ -22,6 +22,20 @@ install_daemon() {
   launchctl bootout "$domain/$LABEL" 2>/dev/null || true
   launchctl bootstrap "$domain" "$PLIST_DST" 2>/dev/null || launchctl load "$PLIST_DST"
   launchctl kickstart -k "$domain/$LABEL" 2>/dev/null || true
+  # launchctl load can exit 0 when it fails, and a daemon that quits at once
+  # still counts as loaded, so ask whether it is running.
+  local try running=
+  for try in 1 2 3 4 5; do
+    sleep 1
+    if launchctl print "$domain/$LABEL" 2>/dev/null | grep 'state = running' >/dev/null; then
+      running=1
+      break
+    fi
+  done
+  if [ -z "$running" ]; then
+    echo "daemon is not running ($LABEL): see $LOGDIR/serve.err.log and 'launchctl print $domain/$LABEL'" >&2
+    exit 1
+  fi
   echo "daemon installed and started ($LABEL); logs in $LOGDIR"
 }
 

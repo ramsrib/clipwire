@@ -166,3 +166,66 @@ func TestDoctorLaptop(t *testing.T) {
 		}
 	})
 }
+
+// launchctl load can exit 0 when launchd refuses the job.
+func TestSetupInstallDaemon(t *testing.T) {
+	t.Parallel()
+	for state, want := range map[string]int{"running": 0, "spawn scheduled": 1} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			for _, name := range []string{"setup.sh", "install/com.ramsrib.clipwire.plist"} {
+				data, err := os.ReadFile(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(root, "repo", name), string(data), 0o600)
+			}
+			writeFile(t, filepath.Join(root, "bin/go"), "#!/bin/sh\n", 0o700)
+			writeFile(t, filepath.Join(root, "bin/sleep"), "#!/bin/sh\n", 0o700)
+			writeFile(t, filepath.Join(root, "bin/launchctl"), "#!/bin/sh\ncase $1 in load) ;; print) echo '	state = "+state+"' ;; *) exit 5 ;; esac\n", 0o700)
+			cmd := exec.Command("bash", filepath.Join(root, "repo/setup.sh"), "install-daemon")
+			cmd.Env = []string{"HOME=" + root, "PATH=" + root + "/bin:/usr/bin:/bin"}
+			out, err := cmd.CombinedOutput()
+			if commandExitCode(err) != want || strings.Contains(string(out), "installed and started") != (want == 0) {
+				t.Fatalf("exit %d, want %d: %s", commandExitCode(err), want, out)
+			}
+		})
+	}
+}
+
+func tmuxBinding(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "bind-key C-v ") {
+			return line
+		}
+	}
+	t.Fatalf("no binding in %s", path)
+	return ""
+}
+
+func TestTmuxBindingFindsPushedBinary(t *testing.T) {
+	t.Parallel()
+	line := tmuxBinding(t, "install/clipwire.tmux")
+	if readme := tmuxBinding(t, "README.md"); readme != line {
+		t.Errorf("README.md binding differs from install/clipwire.tmux:\n%s\n%s", readme, line)
+	}
+	home := t.TempDir()
+	// setup.sh push installs here.
+	writeFile(t, filepath.Join(home, ".local/bin/clipwire"), "#!/bin/sh\necho /saved.png\n", 0o700)
+	writeFile(t, filepath.Join(home, "bin/tmux"), "#!/bin/sh\necho \"$@\"\n", 0o700)
+	body := strings.TrimSuffix(strings.TrimPrefix(line, "bind-key C-v run-shell '"), "'")
+	// Keep a Homebrew copy on the test host out of reach.
+	body = strings.ReplaceAll(body, "/opt/homebrew/bin", "/nonexistent")
+	cmd := exec.Command("sh", "-c", body)
+	cmd.Env = []string{"HOME=" + home, "TMPDIR=" + home, "PATH=" + home + "/bin:/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "send-keys") || !strings.Contains(string(out), "/saved.png") {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
