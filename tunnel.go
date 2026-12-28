@@ -154,7 +154,8 @@ func startTunnel(ssh, alias, local, remote string) (*tunnelProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	controlDir, err := os.MkdirTemp("", "clipwire-") // mode 0700
+	// Mode 0700. Not under TMPDIR: a long one exceeds the socket path limit.
+	controlDir, err := os.MkdirTemp("/tmp", "clipwire-")
 	if err != nil {
 		return nil, err
 	}

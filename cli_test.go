@@ -55,12 +55,17 @@ func TestPullKeepsUserFiles(t *testing.T) {
 	old := time.Now().Add(-48 * time.Hour)
 	want := map[string]bool{
 		filepath.Join(temp, "clip-123.png"):     false, // our own old image
+		filepath.Join(temp, "clip-001.png"):     true,  // another tool's, by its mode
 		filepath.Join(temp, "clip-final.png"):   true,
 		filepath.Join(chosen, "clip-123.png"):   true,
 		filepath.Join(chosen, "clip-final.png"): true,
 	}
 	for path := range want {
-		writeFile(t, path, "image", 0o600)
+		mode := os.FileMode(0o600)
+		if filepath.Base(path) == "clip-001.png" {
+			mode = 0o644
+		}
+		writeFile(t, path, "image", mode)
 		if err := os.Chtimes(path, old, old); err != nil {
 			t.Fatal(err)
 		}
@@ -216,16 +221,19 @@ func TestTmuxBindingFindsPushedBinary(t *testing.T) {
 		t.Errorf("README.md binding differs from install/clipwire.tmux:\n%s\n%s", readme, line)
 	}
 	home := t.TempDir()
-	// setup.sh push installs here.
-	writeFile(t, filepath.Join(home, ".local/bin/clipwire"), "#!/bin/sh\necho /saved.png\n", 0o700)
 	writeFile(t, filepath.Join(home, "bin/tmux"), "#!/bin/sh\necho \"$@\"\n", 0o700)
 	body := strings.TrimSuffix(strings.TrimPrefix(line, "bind-key C-v run-shell '"), "'")
 	// Keep a Homebrew copy on the test host out of reach.
 	body = strings.ReplaceAll(body, "/opt/homebrew/bin", "/nonexistent")
-	cmd := exec.Command("sh", "-c", body)
-	cmd.Env = []string{"HOME=" + home, "TMPDIR=" + home, "PATH=" + home + "/bin:/usr/bin:/bin"}
-	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "send-keys") || !strings.Contains(string(out), "/saved.png") {
-		t.Fatalf("%v: %s", err, out)
+	// setup.sh push installs to ~/.local/bin. A copy left there must not win over
+	// a later install.
+	for _, dir := range []string{".local/bin", "go/bin"} {
+		writeFile(t, filepath.Join(home, dir, "clipwire"), "#!/bin/sh\necho /from/"+dir+".png\n", 0o700)
+		cmd := exec.Command("sh", "-c", body)
+		cmd.Env = []string{"HOME=" + home, "TMPDIR=" + home, "PATH=" + home + "/bin:/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "send-keys") || !strings.Contains(string(out), "/from/"+dir+".png") {
+			t.Fatalf("want the %s copy: %v: %s", dir, err, out)
+		}
 	}
 }

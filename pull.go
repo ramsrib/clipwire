@@ -214,7 +214,8 @@ func runPull(args []string) {
 	fmt.Println(name)
 }
 
-// The names os.CreateTemp gives saved clips. Other clip-*.png files aren't ours.
+// The names os.CreateTemp gives saved clips. It also makes them mode 0600, which
+// tells them from other numbered files, such as exported video frames.
 var savedClip = regexp.MustCompile(`^clip-[0-9]+\.png$`)
 
 // pruneOldClips removes saved clips older than 24h (best-effort).
@@ -228,7 +229,7 @@ func pruneOldClips(dir string) {
 		if !savedClip.MatchString(filepath.Base(m)) {
 			continue
 		}
-		if info, err := os.Stat(m); err == nil && info.ModTime().Before(cutoff) {
+		if info, err := os.Stat(m); err == nil && info.Mode() == 0o600 && info.ModTime().Before(cutoff) {
 			_ = os.Remove(m)
 		}
 	}

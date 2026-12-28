@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -176,6 +177,8 @@ fi
 [ -n "$cleared" ] || { echo "bind: Address already in use" >&2; exit 255; }
 [ -n "$command" ] || { echo "Cannot execute command-line and remote command." >&2; exit 255; }
 until [ -e "$dir/online" ]; do sleep 0.02; done
+# ssh adds a 17-byte suffix while binding; Darwin's limit is 103 bytes.
+[ ${#control} -le 86 ] || { echo "ControlPath too long" >&2; exit 255; }
 : >"$control"
 exec cat >/dev/null
 `
@@ -199,6 +202,26 @@ func TestTunnelReadyOnceForwarded(t *testing.T) {
 	if p.ready.Load() {
 		t.Fatal("ready before ssh connected")
 	}
+	waitReady(t, p, dir)
+	if exit := p.stop(); exit.code != 128+int(syscall.SIGTERM) {
+		t.Fatalf("stop: exit %d: %s", exit.code, p.tail)
+	}
+}
+
+func TestTunnelLongTempDir(t *testing.T) {
+	long := filepath.Join(t.TempDir(), strings.Repeat("x", 80))
+	if err := os.Mkdir(long, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", long)
+	p, dir := startFakeTunnel(t)
+	waitReady(t, p, dir)
+	p.stop()
+}
+
+// waitReady lets the fake ssh connect and waits for the confirmed forward.
+func waitReady(t *testing.T, p *tunnelProcess, dir string) {
+	t.Helper()
 	writeFile(t, dir+"/online", "", 0o600)
 	for deadline := time.Now().Add(5 * time.Second); !p.ready.Load(); time.Sleep(10 * time.Millisecond) {
 		select {
@@ -209,9 +232,6 @@ func TestTunnelReadyOnceForwarded(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("never ready: %s", p.tail)
 		}
-	}
-	if exit := p.stop(); exit.code != 128+int(syscall.SIGTERM) {
-		t.Fatalf("stop: exit %d: %s", exit.code, p.tail)
 	}
 }
 

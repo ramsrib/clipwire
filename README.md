@@ -193,7 +193,7 @@ Add a binding **on the machine where tmux runs** (the remote / paste target): co
 ```tmux
 # prefix + C-v: pull the laptop's clipboard image over the SSH reverse tunnel and
 # type the saved file path into the focused pane (so a CLI agent can read it).
-bind-key C-v run-shell 'e=$(mktemp) && if p=$(PATH="$HOME/.local/bin:$HOME/go/bin:/opt/homebrew/bin:$PATH" clipwire pull 2>"$e"); then tmux send-keys -t "#{pane_id}" " $p "; else tmux display-message -c "#{client_name}" -d 5000 -l "$(head -c 300 "$e")"; fi; rm -f "$e"'
+bind-key C-v run-shell 'e=$(mktemp) && if p=$(PATH="$HOME/go/bin:/opt/homebrew/bin:$PATH:$HOME/.local/bin" clipwire pull 2>"$e"); then tmux send-keys -t "#{pane_id}" " $p "; else tmux display-message -c "#{client_name}" -d 5000 -l "$(head -c 300 "$e")"; fi; rm -f "$e"'
 ```
 
 Then: copy an image on your laptop → in the remote pane press **`prefix + C-v`** → the
