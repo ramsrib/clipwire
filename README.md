@@ -123,8 +123,8 @@ The tunnel's connection ignores the alias's own `LocalForward`, `RemoteForward`,
 `connecting` until the target confirms the forward, then `up`.
 
 Matching is deliberately conservative: connecting by IP or a different alias
-doesn't count. An explicit `user@alias` or `-l`/`-p` counts only if it agrees with
-the resolved user/port; User/Port overrides that change those values do not count.
+doesn't count. An explicit `user@alias` or `-l`/`-p` (before or after the alias)
+counts only if it agrees with the resolved user/port; User/Port overrides that change those values do not count.
 `ssh://` destinations, `-F`, `-J`, `-O`, `-W`, and `-o` overrides of User, Port,
 Hostname, HostKeyAlias, ProxyJump, or ProxyCommand do not count. Combined short
 flags, ordinary mux clients, and Tarp's ControlMaster/ControlPath options work;

@@ -47,21 +47,30 @@ func destinationMatches(dest string, h tunnelHost) bool {
 	return host == h.Alias
 }
 
-// Match only the documented ssh subset. Unknown options fail closed, and
-// parsing ends at the destination (the rest is a remote command, possibly secret).
+// Match only the documented ssh subset. Unknown options fail closed. Like ssh,
+// accept options on both sides of the destination, and stop at the remote
+// command, which is possibly secret.
 func matchSSH(argv []string, h tunnelHost) bool {
 	if len(argv) < 2 || filepath.Base(argv[0]) != "ssh" {
 		return false
 	}
 	const withArg = "BbcDEeFIiJLlmOoPpQRSWw"
 	const noArg = "1246AaCfGgKkMNnqsTtVvXxYy"
+	matched := false
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
+		if matched && (arg == "--" || !strings.HasPrefix(arg, "-") || arg == "-") {
+			return true
+		}
 		if arg == "--" {
 			return i+1 < len(argv) && destinationMatches(argv[i+1], h)
 		}
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			return destinationMatches(arg, h)
+			if !destinationMatches(arg, h) {
+				return false
+			}
+			matched = true
+			continue
 		}
 		for j := 1; j < len(arg); j++ {
 			opt := arg[j]
@@ -106,7 +115,7 @@ func matchSSH(argv []string, h tunnelHost) bool {
 			}
 		}
 	}
-	return false
+	return matched
 }
 
 func matchMosh(argv []string, h tunnelHost) bool {
