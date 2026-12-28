@@ -29,7 +29,7 @@ The work splits across two machines, so clipwire is one binary run in two modes:
    │  clipwire serve  ◀──────┼──(reverse socket)─┼──  clipwire pull            │
    │  (launchd daemon,       │                   │   (on demand)               │
    │   reads clipboard,      │   1. "send image" │                             │
-   │   returns PNG) ─────────┼──── 2. PNG bytes ─┼─▶ saves /tmp/clip-XXXX.png  │
+   │   returns PNG) ─────────┼──── 2. PNG bytes ─┼─▶ saves /tmp/clipwire-X.png │
    │                         │                   │   prints the path ──────────┼─▶ paste
    └────────────────────────┘                   └────────────────────────────┘
 ```
@@ -218,7 +218,7 @@ clipwire doctor --image --json  # include an image check; machine-readable resul
 ```
 
 A pull into the default system temp directory first removes clipwire's saved images
-there that are older than 24 hours. Any other directory you choose with `--dir` is
+there (`clipwire-<number>.png`) that are older than 24 hours. Any other directory you choose with `--dir` is
 left alone.
 
 ## Troubleshooting

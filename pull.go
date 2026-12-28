@@ -162,7 +162,7 @@ func pullImage(socket, dir string, limits requestTimeouts, verbose io.Writer) (s
 		return "", otherError("response was not a PNG (invalid signature)")
 	}
 	saveStarted := time.Now()
-	f, err := os.CreateTemp(dir, "clip-*.png")
+	f, err := os.CreateTemp(dir, savedClipPattern)
 	if err != nil {
 		return "", otherError("creating temp file: %v", err)
 	}
@@ -214,13 +214,16 @@ func runPull(args []string) {
 	fmt.Println(name)
 }
 
-// The names os.CreateTemp gives saved clips. It also makes them mode 0600, which
-// tells them from other numbered files, such as exported video frames.
-var savedClip = regexp.MustCompile(`^clip-[0-9]+\.png$`)
+// Saved clips carry clipwire's own name, so that cleanup can tell them from
+// other files in a shared temp directory. savedClip matches what os.CreateTemp
+// makes of the pattern.
+const savedClipPattern = "clipwire-*.png"
+
+var savedClip = regexp.MustCompile(`^clipwire-[0-9]+\.png$`)
 
 // pruneOldClips removes saved clips older than 24h (best-effort).
 func pruneOldClips(dir string) {
-	matches, err := filepath.Glob(filepath.Join(dir, "clip-*.png"))
+	matches, err := filepath.Glob(filepath.Join(dir, savedClipPattern))
 	if err != nil {
 		return
 	}
@@ -229,7 +232,7 @@ func pruneOldClips(dir string) {
 		if !savedClip.MatchString(filepath.Base(m)) {
 			continue
 		}
-		if info, err := os.Stat(m); err == nil && info.Mode() == 0o600 && info.ModTime().Before(cutoff) {
+		if info, err := os.Stat(m); err == nil && info.ModTime().Before(cutoff) {
 			_ = os.Remove(m)
 		}
 	}

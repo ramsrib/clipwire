@@ -51,31 +51,32 @@ func writeFile(t *testing.T, path, content string, mode os.FileMode) {
 
 func TestPullKeepsUserFiles(t *testing.T) {
 	t.Parallel()
-	temp, chosen := t.TempDir(), t.TempDir()
-	old := time.Now().Add(-48 * time.Hour)
-	want := map[string]bool{
-		filepath.Join(temp, "clip-123.png"):     false, // our own old image
-		filepath.Join(temp, "clip-001.png"):     true,  // another tool's, by its mode
-		filepath.Join(temp, "clip-final.png"):   true,
-		filepath.Join(chosen, "clip-123.png"):   true,
-		filepath.Join(chosen, "clip-final.png"): true,
-	}
-	for path := range want {
-		mode := os.FileMode(0o600)
-		if filepath.Base(path) == "clip-001.png" {
-			mode = 0o644
+	temp, chosen, sock := t.TempDir(), t.TempDir(), testSocket(t)
+	unixServer(t, sock, serveHandler(sock, time.Now(), func() ([]byte, error) { return pngMagic, nil }, nil))
+	pull := func(args ...string) string {
+		code, stdout, stderr := runCLI(t, []string{"TMPDIR=" + temp}, append([]string{"pull", "--socket", sock}, args...)...)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
 		}
-		writeFile(t, path, "image", mode)
+		return strings.TrimSpace(stdout)
+	}
+	want := map[string]bool{
+		pull():                                false, // our own image, once it is old
+		pull("--dir", chosen):                 true,
+		filepath.Join(temp, "clip-123.png"):   true, // e.g. an exported video frame
+		filepath.Join(temp, "clip-final.png"): true,
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	for path := range want {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			writeFile(t, path, "image", 0o600)
+		}
 		if err := os.Chtimes(path, old, old); err != nil {
 			t.Fatal(err)
 		}
 	}
-	missing := testSocket(t)
-	for _, args := range [][]string{{"pull", "--socket", missing}, {"pull", "--socket", missing, "--dir", chosen}} {
-		if code, _, stderr := runCLI(t, []string{"TMPDIR=" + temp}, args...); code != 4 {
-			t.Fatalf("exit %d: %s", code, stderr)
-		}
-	}
+	pull()
+	pull("--dir", chosen)
 	for path, kept := range want {
 		if _, err := os.Stat(path); (err == nil) != kept {
 			t.Errorf("%s: kept=%t, want %t", path, err == nil, kept)
