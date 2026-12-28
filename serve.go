@@ -71,6 +71,36 @@ func serveHandler(socket string, started time.Time, readPNG func() ([]byte, erro
 	})
 }
 
+// removeStaleSocket clears the path for a new listener, but only of a socket
+// nobody answers: taking over a running daemon's path cuts it off for good.
+func removeStaleSocket(socket string) error {
+	info, err := os.Lstat(socket)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("%s exists and is not a socket; move it or choose another --socket", socket)
+	}
+	conn, err := net.DialTimeout("unix", socket, 3*time.Second)
+	if err == nil {
+		_ = conn.Close()
+		return fmt.Errorf("another daemon is already listening on %s; stop it first or choose another --socket", socket)
+	}
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("checking %s: %w", socket, err)
+	}
+	if err := os.Remove(socket); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("removing stale socket: %w", err)
+	}
+	return nil
+}
+
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	socket := fs.String("socket", defaultServeSocket(), "unix socket to listen on")
@@ -85,8 +115,8 @@ func runServe(args []string) error {
 	if !laptopSupported {
 		return fmt.Errorf("macOS only")
 	}
-	if err := os.Remove(*socket); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("removing stale socket: %w", err)
+	if err := removeStaleSocket(*socket); err != nil {
+		return err
 	}
 	ln, err := net.Listen("unix", *socket)
 	if err != nil {

@@ -211,20 +211,27 @@ image path lands in your prompt.
 ```bash
 clipwire serve     # laptop daemon (normally run by launchd / brew services, not by hand)
 clipwire pull      # remote: save the clipboard image to a temp file, print its path
+clipwire pull --dir DIR   # save there instead, and keep it
 clipwire pull -v   # remote: socket owner/mode and stage timings on stderr
 clipwire doctor    # laptop and/or target diagnostics, without fetching an image
 clipwire doctor --image --json  # include an image check; machine-readable results
 ```
 
+A pull into the default system temp directory first removes clipwire's saved images
+there that are older than 24 hours. Any other directory you choose with `--dir` is
+left alone.
+
 ## Troubleshooting
 
-Run `clipwire doctor` on the target and laptop. It detects roles from existing
-sockets: `$CLIPWIRE_SOCKET` or `~/.clipwire.sock` for the laptop (macOS only), and
-`/tmp/clipwire.sock` for the target. Use `--socket`, `--remote-socket`, and
+Run `clipwire doctor` on the target and laptop. It detects roles from what
+exists: `$CLIPWIRE_SOCKET`, `~/.clipwire.sock` or a tunnels file for the laptop
+(macOS only), and `/tmp/clipwire.sock` for the target. A tunnels file without a
+socket is a FAIL: the daemon is not running. Use `--socket`, `--remote-socket`, and
 `--tunnels` for custom paths. It reports `ok`, `warn`, or `FAIL` with fixes, exits
 1 if any check fails, and supports `--json`. Without `--image` it probes only
 `/health` and `/status`, never requests `/`; a pre-0.2 daemon may itself read the
-clipboard for those paths, which is why doctor rejects non-JSON responses.
+clipboard for those paths, which is why doctor rejects non-JSON responses. With
+`--image` it also reads the clipboard once for each role it detects.
 
 | Message / check | What to do |
 | --- | --- |
@@ -236,6 +243,7 @@ clipboard for those paths, which is why doctor rejects non-JSON responses.
 | `no image on the laptop clipboard` (204) | Copy an image on the laptop, then retry. |
 | `reading response` / non-PNG / other HTTP status | Use `pull -v` for stage timings and inspect laptop logs. Image bodies have a 60s deadline. |
 | `pre-0.2 daemon`, invalid `/health`, or missing `/status` | Upgrade and run `brew services restart clipwire` on the laptop. v0.1 serves clipboard bytes at every path. |
+| `another daemon is already listening` | `serve` won't take over a live socket. Stop the other daemon (`brew services stop clipwire`, or `./setup.sh uninstall`) first. |
 | `owned=false` or no tunnel status | Use the exact alias from a terminal on this laptop. Check `ssh -G <alias>` and serve logs for resolution failures or duplicate destinations. |
 | `backoff` with SSH stderr | Fix authentication or SSH connectivity. For bind failures, enable **server-side** `StreamLocalBindUnlink yes` and remove old forwarding masters. |
 | No socket holder from `lsof` | This check is best effort: lsof may be absent or restricted, or the socket may be stale. Other checks still run. |

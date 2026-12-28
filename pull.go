@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -197,7 +198,10 @@ func runPull(args []string) {
 	if *verbose {
 		diagnostics = os.Stderr
 	}
-	pruneOldClips(*dir)
+	// A directory the user chose holds images they meant to keep.
+	if *dir == os.TempDir() {
+		pruneOldClips(*dir)
+	}
 	name, err := pullImage(*socket, *dir, defaultTimeouts, diagnostics)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -210,7 +214,10 @@ func runPull(args []string) {
 	fmt.Println(name)
 }
 
-// pruneOldClips removes clip-*.png files older than 24h (best-effort).
+// The names os.CreateTemp gives saved clips. Other clip-*.png files aren't ours.
+var savedClip = regexp.MustCompile(`^clip-[0-9]+\.png$`)
+
+// pruneOldClips removes saved clips older than 24h (best-effort).
 func pruneOldClips(dir string) {
 	matches, err := filepath.Glob(filepath.Join(dir, "clip-*.png"))
 	if err != nil {
@@ -218,6 +225,9 @@ func pruneOldClips(dir string) {
 	}
 	cutoff := time.Now().Add(-24 * time.Hour)
 	for _, m := range matches {
+		if !savedClip.MatchString(filepath.Base(m)) {
+			continue
+		}
 		if info, err := os.Stat(m); err == nil && info.ModTime().Before(cutoff) {
 			_ = os.Remove(m)
 		}

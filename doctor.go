@@ -85,10 +85,14 @@ func daemonJSON(socket, path string, out any) error {
 	return nil
 }
 
-func (r *doctorReport) laptop(socket, tunnelsPath, remoteSocket string) {
+func (r *doctorReport) laptop(socket, tunnelsPath, remoteSocket string, image bool) {
 	const fix = "brew services restart clipwire"
+	_, statErr := os.Stat(socket)
+	stopped := os.IsNotExist(statErr)
 	var health healthResponse
-	if err := daemonJSON(socket, "/health", &health); err != nil {
+	if stopped {
+		r.add("laptop", "daemon /health", "FAIL", "daemon is not running: "+socket+" does not exist", fix, nil)
+	} else if err := daemonJSON(socket, "/health", &health); err != nil {
 		r.add("laptop", "daemon /health", "FAIL", err.Error(), fix, nil)
 	} else {
 		r.add("laptop", "daemon /health", "ok", fmt.Sprintf("clipwire %s, pid %d, uptime %.0fs", health.Version, health.PID, health.UptimeS), "", health)
@@ -112,6 +116,12 @@ func (r *doctorReport) laptop(socket, tunnelsPath, remoteSocket string) {
 				}
 			}
 		}
+	}
+	if stopped {
+		return
+	}
+	if image {
+		r.image("laptop", socket, fix)
 	}
 	var status statusResponse
 	if err := daemonJSON(socket, "/status", &status); err != nil {
@@ -184,18 +194,22 @@ func (r *doctorReport) target(socket string, image bool) {
 	} else {
 		r.add("target", "daemon /health", "ok", "clipwire "+health.Version, "", health)
 	}
-	if !image {
-		return
+	if image {
+		r.image("target", socket, fix)
 	}
+}
+
+// image reads the clipboard, so it runs only when --image asks for it.
+func (r *doctorReport) image(role, socket, fix string) {
 	resp, err := socketGET(socket, "/", defaultTimeouts, io.Discard)
 	if err != nil {
-		r.add("target", "image", "FAIL", err.Error(), fix, nil)
+		r.add(role, "image", "FAIL", err.Error(), fix, nil)
 		return
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusNoContent:
-		r.add("target", "image", "warn", "204 no image on the laptop clipboard", "copy an image on the laptop and try again", nil)
+		r.add(role, "image", "warn", "204 no image on the laptop clipboard", "copy an image on the laptop and try again", nil)
 	case http.StatusOK:
 		prefix := make([]byte, len(pngMagic))
 		n, err := io.ReadFull(resp.Body, prefix)
@@ -204,14 +218,14 @@ func (r *doctorReport) target(socket string, image bool) {
 			rest, err = io.Copy(io.Discard, resp.Body)
 		}
 		if err != nil {
-			r.add("target", "image", "FAIL", "reading image: "+err.Error(), fix, nil)
+			r.add(role, "image", "FAIL", "reading image: "+err.Error(), fix, nil)
 		} else if resp.Header.Get("Content-Type") != "image/png" || !bytes.Equal(prefix, pngMagic) {
-			r.add("target", "image", "FAIL", "200 response was not a PNG", "restart clipwire on the laptop", nil)
+			r.add(role, "image", "FAIL", "200 response was not a PNG", "restart clipwire on the laptop", nil)
 		} else {
-			r.add("target", "image", "ok", fmt.Sprintf("200 PNG, %d bytes", int64(n)+rest), "", map[string]any{"bytes": int64(n) + rest})
+			r.add(role, "image", "ok", fmt.Sprintf("200 PNG, %d bytes", int64(n)+rest), "", map[string]any{"bytes": int64(n) + rest})
 		}
 	default:
-		r.add("target", "image", "FAIL", resp.Status, "inspect clipwire serve logs on the laptop", nil)
+		r.add(role, "image", "FAIL", resp.Status, "inspect clipwire serve logs on the laptop", nil)
 	}
 }
 
@@ -231,9 +245,10 @@ func runDoctor(args []string) int {
 	}
 	report := doctorReport{App: "clipwire", Version: version, Roles: []string{}, Checks: []doctorCheck{}}
 	exists := func(path string) bool { _, err := os.Stat(path); return !os.IsNotExist(err) }
-	if laptopSupported && exists(*socket) {
+	// A stopped daemon removes its socket; a tunnels file still marks the laptop.
+	if laptopSupported && (exists(*socket) || exists(*tunnels)) {
 		report.Roles = append(report.Roles, "laptop")
-		report.laptop(*socket, *tunnels, *remote)
+		report.laptop(*socket, *tunnels, *remote, *image)
 	}
 	if exists(*remote) {
 		report.Roles = append(report.Roles, "target")

@@ -20,7 +20,8 @@ Usage:
   clipwire pull [--socket PATH] [--dir DIR] [-v]
         Fetch the laptop clipboard PNG and print its saved absolute path.
         --socket  connect socket ($CLIPWIRE_SOCKET or /tmp/clipwire.sock)
-        --dir     directory for the PNG (default system temp directory)
+        --dir     directory for the PNG (default system temp directory, where
+                  clips older than 24h are removed; other directories are kept)
         -v        print socket metadata and stage timings to stderr
 
   clipwire doctor [--image] [--json] [--socket PATH] [--remote-socket PATH]
