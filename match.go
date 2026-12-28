@@ -20,8 +20,8 @@ type tunnelHost struct {
 }
 
 // RemoteForwardConflict reports whether the user's ssh config already forwards
-// remoteSocket for this host (the pre-0.2 setup). The tunnel's own -R for the
-// same path would then fail to bind and ssh would exit 255.
+// remoteSocket for this host (the pre-0.2 setup). The user's own sessions would
+// then rebind the tunnel's path and leave it dead when they exit.
 func (h tunnelHost) RemoteForwardConflict(remoteSocket string) bool {
 	for _, line := range strings.Split(h.RemoteForwards, "\n") {
 		if f := strings.Fields(line); len(f) > 0 && (f[0] == remoteSocket || strings.HasPrefix(f[0], remoteSocket+":")) {

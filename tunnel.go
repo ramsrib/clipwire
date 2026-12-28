@@ -6,15 +6,18 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 const tunnelPoll = 2 * time.Second
 const tunnelGrace = 20 * time.Second
+const sshBinary = "/usr/bin/ssh"
 
 var retryDelays = [...]time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 30 * time.Second, 60 * time.Second}
 
@@ -53,7 +56,8 @@ func (s *tunnelState) setState(state string, now time.Time) {
 
 // step returns "start", "stop", or "". The caller supplies a fresh ownership
 // snapshot before every connection attempt, even when a retry becomes due.
-func (s *tunnelState) step(now time.Time, pids []int) string {
+// ready means ssh has confirmed the remote forward of the running process.
+func (s *tunnelState) step(now time.Time, pids []int, ready bool) string {
 	wasOwned := s.Owned
 	s.Owned = len(pids) > 0
 	s.OwnerPIDs = append([]int{}, pids...)
@@ -76,7 +80,7 @@ func (s *tunnelState) step(now time.Time, pids []int) string {
 	}
 	s.unownedAt = time.Time{}
 	if s.running {
-		if now.Sub(s.started) > 3*time.Second {
+		if ready {
 			s.setState("up", now)
 		} else {
 			s.setState("connecting", now)
@@ -138,20 +142,31 @@ type tunnelProcess struct {
 	lease *os.File
 	tail  *stderrTail
 	done  chan tunnelExit
+	ready atomic.Bool // the remote forward is confirmed
 }
 
-func startTunnel(alias, local, remote string) (*tunnelProcess, error) {
+// The alias's own forwards and RemoteCommand belong to the interactive session:
+// a second ssh repeating them fails to bind its ports, or refuses to start. ssh
+// can only clear all forwards at once, -R included, so the connection starts
+// with none and requestForward adds clipwire's through a private control socket.
+func startTunnel(ssh, alias, local, remote string) (*tunnelProcess, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"_tunnel-exec", "--", "/usr/bin/ssh"}
-	for _, option := range []string{"ControlMaster=no", "ControlPath=none", "PermitLocalCommand=no", "ForwardAgent=no", "ForwardX11=no", "ExitOnForwardFailure=yes", "ServerAliveInterval=10", "ServerAliveCountMax=3", "ConnectTimeout=10", "BatchMode=yes", "RequestTTY=no", "StreamLocalBindUnlink=yes"} {
+	controlDir, err := os.MkdirTemp("", "clipwire-") // mode 0700
+	if err != nil {
+		return nil, err
+	}
+	control := filepath.Join(controlDir, "ctl")
+	args := []string{"_tunnel-exec", "--", ssh}
+	for _, option := range []string{"ControlMaster=yes", "ControlPath=" + control, "ControlPersist=no", "ClearAllForwardings=yes", "RemoteCommand=none", "PermitLocalCommand=no", "ForwardAgent=no", "ForwardX11=no", "ServerAliveInterval=10", "ServerAliveCountMax=3", "ConnectTimeout=10", "BatchMode=yes", "RequestTTY=no"} {
 		args = append(args, "-o", option)
 	}
-	args = append(args, "-R", remote+":"+local, alias, "cat >/dev/null")
+	args = append(args, alias, "cat >/dev/null")
 	reader, lease, err := os.Pipe()
 	if err != nil {
+		os.RemoveAll(controlDir)
 		return nil, err
 	}
 	cmd := exec.Command(self, args...)
@@ -160,12 +175,55 @@ func startTunnel(alias, local, remote string) (*tunnelProcess, error) {
 	if err := cmd.Start(); err != nil {
 		reader.Close()
 		lease.Close()
+		os.RemoveAll(controlDir)
 		return nil, err
 	}
 	reader.Close()
 	p := &tunnelProcess{cmd: cmd, lease: lease, tail: tail, done: make(chan tunnelExit, 1)}
-	go func() { err := cmd.Wait(); p.done <- tunnelExit{time.Now(), commandExitCode(err)} }()
+	ctx, cancel := context.WithCancel(context.Background())
+	forward := make(chan int, 1)
+	go func() {
+		code := requestForward(ctx, ssh, control, alias, local, remote, tail)
+		if code == 0 {
+			p.ready.Store(true)
+		} else if ctx.Err() == nil {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+		} else {
+			code = 0 // Interrupted by the connection ending: report that exit.
+		}
+		forward <- code
+	}()
+	go func() {
+		code := commandExitCode(cmd.Wait())
+		cancel()
+		if failed := <-forward; failed != 0 {
+			code = failed
+		}
+		_ = os.RemoveAll(controlDir)
+		p.done <- tunnelExit{time.Now(), code}
+	}()
 	return p, nil
+}
+
+// ssh creates the control socket once authenticated. Its exit code for the
+// forward request says whether the target really bound the socket.
+func requestForward(ctx context.Context, ssh, control, alias, local, remote string, stderr io.Writer) int {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(control); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return 1
+		case <-ticker.C:
+		}
+	}
+	// -F /dev/null: the alias's own forwards must not be requested here either.
+	cmd := exec.CommandContext(ctx, ssh, "-F", "/dev/null", "-o", "ControlPath="+control, "-O", "forward", "-R", remote+":"+local, alias)
+	cmd.Stderr = stderr
+	return commandExitCode(cmd.Run())
 }
 
 func (p *tunnelProcess) stop() tunnelExit {
@@ -222,7 +280,7 @@ func readAliases(data string) []string {
 func resolveHost(ctx context.Context, alias string) (tunnelHost, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/ssh", "-G", alias)
+	cmd := exec.CommandContext(ctx, sshBinary, "-G", alias)
 	out, err := cmd.Output()
 	if err != nil {
 		return tunnelHost{}, fmt.Errorf("ssh -G failed: %w", err)
@@ -382,7 +440,7 @@ func (m *tunnelManager) run(ctx context.Context) {
 				}
 				seen[h.key()] = alias
 				if h.RemoteForwardConflict(m.remote) {
-					tunnelLog(alias, "ssh config has a RemoteForward for %s; the tunnel's forward will collide (ssh exits 255). Remove it from ~/.ssh/config", m.remote)
+					tunnelLog(alias, "ssh config has a RemoteForward for %s; your own ssh sessions will take over the tunnel's socket. Remove it from ~/.ssh/config", m.remote)
 				}
 				hosts = append(hosts, h)
 			}
@@ -426,7 +484,7 @@ func (m *tunnelManager) run(ctx context.Context) {
 			previousOwners := t.life.OwnerPIDs
 			wasOwned := t.life.Owned
 			// Update ownership before handling an exit: unowned tunnels never retry.
-			action := t.life.step(now, pids)
+			action := t.life.step(now, pids, t.process != nil && t.process.ready.Load())
 			for _, pid := range pids {
 				found := false
 				for _, old := range previousOwners {
@@ -466,7 +524,7 @@ func (m *tunnelManager) run(ctx context.Context) {
 			}
 			if action == "start" {
 				tunnelLog(t.host.Alias, "connecting")
-				p, err := startTunnel(t.host.Alias, m.local, m.remote)
+				p, err := startTunnel(sshBinary, t.host.Alias, m.local, m.remote)
 				if err != nil {
 					t.life.exited(now, 1, err.Error())
 					tunnelLog(t.host.Alias, "start failed: %v; retry in %s", err, t.life.NextRetry.Sub(now))

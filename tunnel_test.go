@@ -17,50 +17,53 @@ func testLifecycle() (*tunnelState, *fakeClock) {
 
 func TestTunnelOwnershipGrace(t *testing.T) {
 	s, c := testLifecycle()
-	if got := s.step(c.now, []int{123}); got != "start" || s.State != "connecting" {
+	if got := s.step(c.now, []int{123}, false); got != "start" || s.State != "connecting" {
 		t.Fatalf("start: %+v %s", s, got)
 	}
-	c.advance(4 * time.Second)
-	if got := s.step(c.now, []int{123}); got != "" || s.State != "up" {
+	c.advance(9 * time.Second)
+	if s.step(c.now, []int{123}, false); s.State != "connecting" {
+		t.Fatalf("up before ssh confirmed the forward: %+v", s)
+	}
+	if got := s.step(c.now, []int{123}, true); got != "" || s.State != "up" {
 		t.Fatalf("up: %+v %s", s, got)
 	}
-	s.step(c.now, nil)
+	s.step(c.now, nil, false)
 	if s.State != "grace" {
 		t.Fatal(s.State)
 	}
 	c.advance(19 * time.Second)
-	if got := s.step(c.now, []int{456}); got != "" || !s.running || s.State != "up" {
+	if got := s.step(c.now, []int{456}, true); got != "" || !s.running || s.State != "up" {
 		t.Fatalf("reowned should cancel grace: %+v %s", s, got)
 	}
-	s.step(c.now, nil)
+	s.step(c.now, nil, false)
 	c.advance(19 * time.Second)
-	if got := s.step(c.now, nil); got != "" {
+	if got := s.step(c.now, nil, false); got != "" {
 		t.Fatal("stopped before 20s")
 	}
 	c.advance(time.Second)
-	if got := s.step(c.now, nil); got != "stop" || s.running || s.State != "idle" {
+	if got := s.step(c.now, nil, false); got != "stop" || s.running || s.State != "idle" {
 		t.Fatalf("stop: %+v %s", s, got)
 	}
 	c.advance(time.Minute)
-	if got := s.step(c.now, nil); got != "" {
+	if got := s.step(c.now, nil, false); got != "" {
 		t.Fatal("reconnected unowned")
 	}
 }
 
 func TestTunnelBackoff(t *testing.T) {
 	s, c := testLifecycle()
-	s.step(c.now, []int{123})
+	s.step(c.now, []int{123}, false)
 	for _, delay := range []time.Duration{2, 5, 10, 30, 60, 60} {
 		s.exited(c.now, 255, "bind failed")
 		if s.State != "backoff" || s.NextRetry.Sub(c.now) != delay*time.Second {
 			t.Fatalf("wanted %ds: %+v", delay, s)
 		}
 		c.advance(delay*time.Second - time.Nanosecond)
-		if s.step(c.now, []int{123}) != "" {
+		if s.step(c.now, []int{123}, false) != "" {
 			t.Fatal("early retry")
 		}
 		c.advance(time.Nanosecond)
-		if s.step(c.now, []int{123}) != "start" {
+		if s.step(c.now, []int{123}, false) != "start" {
 			t.Fatal("missing retry")
 		}
 	}
@@ -70,13 +73,13 @@ func TestTunnelBackoff(t *testing.T) {
 		t.Fatal("backoff did not reset after 60s")
 	}
 	c.advance(2 * time.Second)
-	if s.step(c.now, nil) != "" || s.NextRetry != nil {
+	if s.step(c.now, nil, false) != "" || s.NextRetry != nil {
 		t.Fatal("retried after owner disappeared")
 	}
-	if s.step(c.now, []int{456}) != "start" {
+	if s.step(c.now, []int{456}, false) != "start" {
 		t.Fatal("new owner should connect")
 	}
-	s.step(c.now, nil)
+	s.step(c.now, nil, false)
 	s.exited(c.now, 255, "gone")
 	if s.State != "idle" || s.NextRetry != nil {
 		t.Fatal("exit during grace scheduled retry")

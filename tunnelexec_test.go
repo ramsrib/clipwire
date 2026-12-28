@@ -154,3 +154,78 @@ func TestWatchdog(t *testing.T) {
 		})
 	}
 }
+
+// fakeSSH models what matters of an alias whose config has a RemoteCommand and
+// a LocalForward the interactive session already holds. It authenticates once
+// the "online" file exists; a "refuse" file makes the target reject the forward.
+const fakeSSH = `#!/bin/sh
+dir=$(dirname "$0")
+for arg; do
+	case $arg in
+	ControlPath=*) control=${arg#*=} ;;
+	ClearAllForwardings=yes) cleared=1 ;;
+	RemoteCommand=none) command=none ;;
+	forward) forward=1 ;;
+	esac
+done
+if [ -n "$forward" ]; then
+	[ -e "$dir/refuse" ] || exit 0
+	echo "remote port forwarding failed" >&2
+	exit 255
+fi
+[ -n "$cleared" ] || { echo "bind: Address already in use" >&2; exit 255; }
+[ -n "$command" ] || { echo "Cannot execute command-line and remote command." >&2; exit 255; }
+until [ -e "$dir/online" ]; do sleep 0.02; done
+: >"$control"
+exec cat >/dev/null
+`
+
+func startFakeTunnel(t *testing.T) (*tunnelProcess, string) {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, dir+"/ssh", fakeSSH, 0o700)
+	p, err := startTunnel(dir+"/ssh", "alias", "/local.sock", "/remote.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.lease.Close() })
+	return p, dir
+}
+
+func TestTunnelReadyOnceForwarded(t *testing.T) {
+	t.Parallel()
+	p, dir := startFakeTunnel(t)
+	time.Sleep(200 * time.Millisecond)
+	if p.ready.Load() {
+		t.Fatal("ready before ssh connected")
+	}
+	writeFile(t, dir+"/online", "", 0o600)
+	for deadline := time.Now().Add(5 * time.Second); !p.ready.Load(); time.Sleep(10 * time.Millisecond) {
+		select {
+		case exit := <-p.done:
+			t.Fatalf("ssh exited %d: %s", exit.code, p.tail)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("never ready: %s", p.tail)
+		}
+	}
+	if exit := p.stop(); exit.code != 128+int(syscall.SIGTERM) {
+		t.Fatalf("stop: exit %d: %s", exit.code, p.tail)
+	}
+}
+
+func TestTunnelForwardRefused(t *testing.T) {
+	t.Parallel()
+	p, dir := startFakeTunnel(t)
+	writeFile(t, dir+"/refuse", "", 0o600)
+	writeFile(t, dir+"/online", "", 0o600)
+	select {
+	case exit := <-p.done:
+		if exit.code != 255 || p.ready.Load() || !strings.Contains(p.tail.String(), "forwarding failed") {
+			t.Fatalf("exit %d ready=%t: %s", exit.code, p.ready.Load(), p.tail)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("kept running without its forward")
+	}
+}

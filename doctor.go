@@ -108,7 +108,7 @@ func (r *doctorReport) laptop(socket, tunnelsPath, remoteSocket string) {
 				if err != nil {
 					r.add("laptop", "ssh config "+alias, "FAIL", err.Error(), "check that 'ssh -G "+alias+"' works", nil)
 				} else if h.RemoteForwardConflict(remoteSocket) {
-					r.add("laptop", "ssh config "+alias, "FAIL", "~/.ssh/config still has a RemoteForward for "+remoteSocket+"; it collides with the tunnel's own forward (ssh exits 255)", "remove that RemoteForward line, then 'ssh -O exit "+alias+"' to drop old forwarding masters", nil)
+					r.add("laptop", "ssh config "+alias, "FAIL", "~/.ssh/config still has a RemoteForward for "+remoteSocket+"; your own ssh sessions take over the tunnel's socket and leave it dead when they exit", "remove that RemoteForward line, then 'ssh -O exit "+alias+"' to drop old forwarding masters", nil)
 				}
 			}
 		}

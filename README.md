@@ -118,6 +118,10 @@ grace plus a 2s poll); laptop sleep can extend this. Reconnecting during grace
 keeps the tunnel alive. A failed SSH connection retries after 2, 5, 10, 30, then
 60 seconds while an owner still exists; it never reconnects while unowned.
 
+The tunnel's connection ignores the alias's own `LocalForward`, `RemoteForward`,
+`DynamicForward` and `RemoteCommand`: those belong to your session. Its state is
+`connecting` until the target confirms the forward, then `up`.
+
 Matching is deliberately conservative: connecting by IP or a different alias
 doesn't count. An explicit `user@alias` or `-l`/`-p` counts only if it agrees with
 the resolved user/port; User/Port overrides that change those values do not count.
