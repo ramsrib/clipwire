@@ -304,6 +304,17 @@ func TestDoctorNamedSocket(t *testing.T) {
 	}
 }
 
+// A script passes an empty role when its variable is unset.
+func TestDoctorRejectsUnknownRole(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"", "server"} {
+		code, stdout, stderr := runCLI(t, nil, "doctor", "--json", "--role", role, "--remote-socket", testSocket(t))
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "must be laptop or target") {
+			t.Errorf("--role %q: exit %d: %s%s", role, code, stdout, stderr)
+		}
+	}
+}
+
 // launchctl load can exit 0 when launchd refuses the job.
 func TestSetupInstallDaemon(t *testing.T) {
 	t.Parallel()

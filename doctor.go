@@ -236,12 +236,15 @@ func runDoctor(args []string) int {
 	socket := fs.String("socket", defaultServeSocket(), "laptop serve socket")
 	remote := fs.String("remote-socket", "/tmp/clipwire.sock", "target tunnel socket")
 	tunnels := fs.String("tunnels", defaultTunnelsPath(), "laptop tunnels config file")
-	role := fs.String("role", "", "check only this role: laptop or target (default: detect)")
+	role := "" // Detect, unless the flag is given; then even an empty value is an error.
+	fs.Func("role", "check only this role: `laptop or target` (default: detect)", func(value string) error {
+		if value != "laptop" && value != "target" {
+			return errors.New("must be laptop or target")
+		}
+		role = value
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if *role != "" && *role != "laptop" && *role != "target" {
-		fmt.Fprintln(os.Stderr, "clipwire doctor: --role must be laptop or target")
 		return 2
 	}
 	if fs.NArg() != 0 {
@@ -256,8 +259,8 @@ func runDoctor(args []string) int {
 	// A stopped daemon removes its socket; a tunnels file still marks the laptop.
 	laptop := given["socket"] || (laptopSupported && (exists(*socket) || exists(*tunnels)))
 	target := exists(*remote) || (given["remote-socket"] && !(laptop && laptopSupported))
-	if *role != "" {
-		laptop, target = *role == "laptop", *role == "target"
+	if role != "" {
+		laptop, target = role == "laptop", role == "target"
 	}
 	if laptop && laptopSupported {
 		report.Roles = append(report.Roles, "laptop")
@@ -268,7 +271,7 @@ func runDoctor(args []string) int {
 	if target {
 		report.Roles = append(report.Roles, "target")
 		report.target(*remote, *image)
-	} else if given["remote-socket"] && *role == "" {
+	} else if given["remote-socket"] && role == "" {
 		// On the laptop the flag names the path its tunnels use on the targets.
 		report.add("target", "socket", "warn", *remote+" does not exist on this machine", "expected on the laptop; if this machine is also a target, check that with --role target", nil)
 	}
