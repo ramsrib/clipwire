@@ -222,16 +222,17 @@ func TestTmuxBindingFindsPushedBinary(t *testing.T) {
 		t.Errorf("README.md binding differs from install/clipwire.tmux:\n%s\n%s", readme, line)
 	}
 	home := t.TempDir()
-	writeFile(t, filepath.Join(home, "bin/tmux"), "#!/bin/sh\necho \"$@\"\n", 0o700)
+	// tmux itself may be only in Homebrew's directory, too.
+	writeFile(t, filepath.Join(home, "brew/tmux"), "#!/bin/sh\necho \"$@\"\n", 0o700)
 	body := strings.TrimSuffix(strings.TrimPrefix(line, "bind-key C-v run-shell '"), "'")
-	// Keep a Homebrew copy on the test host out of reach.
-	body = strings.ReplaceAll(body, "/opt/homebrew/bin", "/nonexistent")
+	// Keep the test host's own Homebrew out of reach.
+	body = strings.ReplaceAll(body, "/opt/homebrew/bin", home+"/brew")
 	// setup.sh push installs to ~/.local/bin. A copy left there must not win over
 	// a later install.
 	for _, dir := range []string{".local/bin", "go/bin"} {
 		writeFile(t, filepath.Join(home, dir, "clipwire"), "#!/bin/sh\necho /from/"+dir+".png\n", 0o700)
 		cmd := exec.Command("sh", "-c", body)
-		cmd.Env = []string{"HOME=" + home, "TMPDIR=" + home, "PATH=" + home + "/bin:/usr/bin:/bin"}
+		cmd.Env = []string{"HOME=" + home, "TMPDIR=" + home, "PATH=/usr/bin:/bin"}
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "send-keys") || !strings.Contains(string(out), "/from/"+dir+".png") {
 			t.Fatalf("want the %s copy: %v: %s", dir, err, out)

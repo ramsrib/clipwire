@@ -7,4 +7,4 @@
 #
 # PATH covers `go install` (~/go/bin), Homebrew (macOS) and `setup.sh push`
 # (~/.local/bin, last so an old copy never wins) locations, because tmux run-shell uses a non-login shell that may not have them.
-bind-key C-v run-shell 'e=$(mktemp) && if p=$(PATH="$HOME/go/bin:/opt/homebrew/bin:$PATH:$HOME/.local/bin" clipwire pull 2>"$e"); then tmux send-keys -t "#{pane_id}" " $p "; else tmux display-message -c "#{client_name}" -d 5000 -l "$(head -c 300 "$e")"; fi; rm -f "$e"'
+bind-key C-v run-shell 'PATH="$HOME/go/bin:/opt/homebrew/bin:$PATH:$HOME/.local/bin"; e=$(mktemp) && if p=$(clipwire pull 2>"$e"); then tmux send-keys -t "#{pane_id}" " $p "; else tmux display-message -c "#{client_name}" -d 5000 -l "$(head -c 300 "$e")"; fi; rm -f "$e"'
