@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -65,6 +66,7 @@ func TestPullKeepsUserFiles(t *testing.T) {
 		pull():                                false, // temporary, once it is old
 		pull("--dir", chosen):                 true,
 		pull("--dir", temp):                   true, // asked for, even in the temp directory
+		pull("--dir", ""):                     true, // e.g. from a script's empty variable
 		filepath.Join(temp, "clip-123.png"):   true, // e.g. an exported video frame
 		filepath.Join(temp, "clip-final.png"): true,
 	}
@@ -80,6 +82,7 @@ func TestPullKeepsUserFiles(t *testing.T) {
 	pull()
 	pull("--dir", chosen)
 	pull("--dir", temp)
+	pull("--dir", "")
 	for path, kept := range want {
 		if _, err := os.Stat(path); (err == nil) != kept {
 			t.Errorf("%s: kept=%t, want %t", path, err == nil, kept)
@@ -95,9 +98,13 @@ func TestServeRefusesOccupiedPath(t *testing.T) {
 	file, live := testSocket(t), testSocket(t)
 	writeFile(t, file, "notes", 0o600)
 	unixServer(t, live, http.NotFoundHandler())
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
 	for path, message := range map[string]string{file: "is not a socket", live: "already listening"} {
 		done := make(chan error, 1)
-		go func() { done <- runServe([]string{"--socket", path, "--tunnels", path + "-none"}) }()
+		go func() {
+			done <- runServe(ctx, []string{"--socket", path}, func(_ *tunnelManager, ctx context.Context) { <-ctx.Done() })
+		}()
 		select {
 		case err := <-done:
 			if err == nil || !strings.Contains(err.Error(), message) {
@@ -121,25 +128,27 @@ func TestServeRefusesOccupiedPath(t *testing.T) {
 // next one in that time.
 func TestServeReplaced(t *testing.T) {
 	t.Parallel()
+	if !laptopSupported {
+		t.Skip("serve is macOS only")
+	}
 	sock := testSocket(t)
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx, stop := context.WithCancel(context.Background())
-	closeTunnels, stopped := make(chan struct{}), make(chan error, 1)
+	defer stop()
+	supervising, closeTunnels, stopped := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
-		stopped <- serveUntilDone(ctx, ln, http.NotFoundHandler(), func(ctx context.Context) { <-ctx.Done(); <-closeTunnels })
+		stopped <- runServe(ctx, []string{"--socket", sock}, func(_ *tunnelManager, ctx context.Context) {
+			close(supervising)
+			<-ctx.Done()
+			<-closeTunnels
+		})
 	}()
-	stop()
-	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, err := os.Lstat(sock); os.IsNotExist(err) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("stopping daemon kept its socket")
-		}
+	select {
+	case <-supervising:
+	case err := <-stopped:
+		t.Fatalf("serve did not start: %v", err)
 	}
+	stop()
+	waitGone(t, sock)
 	unixServer(t, sock, http.NotFoundHandler())
 	close(closeTunnels)
 	if err := <-stopped; err != nil {
@@ -150,6 +159,46 @@ func TestServeReplaced(t *testing.T) {
 		t.Fatalf("replacement lost its socket: %v", err)
 	}
 	conn.Close()
+}
+
+func waitGone(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is still there", path)
+		}
+	}
+}
+
+func TestServeStopsOnSignal(t *testing.T) {
+	t.Parallel()
+	if !laptopSupported {
+		t.Skip("serve is macOS only")
+	}
+	sock := testSocket(t)
+	cmd := exec.Command(os.Args[0], "serve", "--socket", sock, "--tunnels", sock+"-none")
+	cmd.Env = []string{"CLIPWIRE_TEST_MAIN=1", "HOME=" + filepath.Dir(sock)}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
+	defer timer.Stop()
+	// The first line says that serve is listening.
+	if _, err := stderr.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("SIGTERM: %v", err)
+	}
+	waitGone(t, sock)
 }
 
 // Not parallel: a child another test is just starting briefly holds a copy of
@@ -217,9 +266,9 @@ func TestDoctorNamedSocket(t *testing.T) {
 	tunnels := filepath.Join(t.TempDir(), "tunnels")
 	writeFile(t, tunnels, "# no aliases\n", 0o600)
 	missing := testSocket(t)
-	laptopDetail := "not running: " + missing
+	laptopDetail, laptopRoleDetail := "not running: "+missing, "not running: "
 	if !laptopSupported {
-		laptopDetail = "only on macOS"
+		laptopDetail, laptopRoleDetail = "only on macOS", "only on macOS"
 	}
 	for _, tc := range []struct {
 		name, role, result, detail string
@@ -231,6 +280,9 @@ func TestDoctorNamedSocket(t *testing.T) {
 		{"target socket", "target", "FAIL", missing, []string{"--remote-socket", missing}, 1, false},
 		// The laptop is told the path its tunnels use on the targets.
 		{"target socket on the laptop", "target", "warn", missing, []string{"--remote-socket", missing, "--tunnels", tunnels}, 1, true},
+		// Such a Mac can also be a target itself.
+		{"target role on the laptop", "target", "FAIL", missing, []string{"--role", "target", "--remote-socket", missing, "--tunnels", tunnels}, 1, true},
+		{"laptop role", "laptop", "FAIL", laptopRoleDetail, []string{"--role", "laptop"}, 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.laptopOnly && !laptopSupported {

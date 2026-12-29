@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -101,7 +100,9 @@ func removeStaleSocket(socket string) error {
 	return nil
 }
 
-func runServe(args []string) error {
+// runServe listens until ctx ends. supervise is (*tunnelManager).run, except in
+// tests.
+func runServe(ctx context.Context, args []string, supervise func(*tunnelManager, context.Context)) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	socket := fs.String("socket", defaultServeSocket(), "unix socket to listen on")
 	tunnels := fs.String("tunnels", defaultTunnelsPath(), "file containing ssh aliases to supervise")
@@ -126,23 +127,17 @@ func runServe(args []string) error {
 		_ = ln.Close()
 		return fmt.Errorf("chmod socket: %w", err)
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
 	manager := &tunnelManager{path: *tunnels, local: *socket, remote: *remote}
 	fmt.Fprintf(os.Stderr, "clipwire serve: listening on %s\n", *socket)
-	return serveUntilDone(ctx, ln, serveHandler(*socket, time.Now(), readClipboardPNG, manager.snapshot), manager.run)
-}
-
-// Closing the listener also removes its socket. Nothing may remove the path
-// after that: while supervise still winds down, it can belong to a new daemon.
-func serveUntilDone(ctx context.Context, ln net.Listener, handler http.Handler, supervise func(context.Context)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopped := make(chan struct{})
-	go func() { defer close(stopped); supervise(ctx) }()
-	srv := &http.Server{Handler: handler}
+	go func() { defer close(stopped); supervise(manager, ctx) }()
+	srv := &http.Server{Handler: serveHandler(*socket, time.Now(), readClipboardPNG, manager.snapshot)}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
-	err := srv.Serve(ln)
+	// Closing the listener also removes its socket. Nothing may remove the path
+	// after that: while supervise winds down, it can belong to a new daemon.
+	err = srv.Serve(ln)
 	cancel()
 	<-stopped // Reap every watchdog before serve returns on signals or errors.
 	if errors.Is(err, http.ErrServerClosed) {

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 const version = "0.2.1"
@@ -25,8 +28,10 @@ Usage:
         -v        print socket metadata and stage timings to stderr
 
   clipwire doctor [--image] [--json] [--socket PATH] [--remote-socket PATH]
-                  [--tunnels PATH]
+                  [--tunnels PATH] [--role laptop|target]
         Diagnose laptop and target sockets, daemon health, and tunnels.
+        --role    check only this role, and fail if its socket is missing
+                  (default: the roles this machine appears to have)
         --image   also read the clipboard (otherwise diagnostics never read it)
         --json    print checks as JSON
 
@@ -42,7 +47,9 @@ func main() {
 	}
 	switch args[0] {
 	case "serve":
-		if err := runServe(args[1:]); err != nil {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := runServe(ctx, args[1:], (*tunnelManager).run); err != nil {
 			fmt.Fprintln(os.Stderr, "clipwire serve:", err)
 			os.Exit(1)
 		}

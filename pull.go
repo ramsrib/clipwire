@@ -202,6 +202,12 @@ func runPull(args []string) {
 	if *verbose {
 		diagnostics = os.Stderr
 	}
+	// From here on, an empty dir means that --dir was not given at all.
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "dir" && *dir == "" {
+			*dir = os.TempDir()
+		}
+	})
 	if *dir == "" {
 		pruneOldClips(os.TempDir())
 	}

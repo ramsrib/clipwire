@@ -236,7 +236,12 @@ func runDoctor(args []string) int {
 	socket := fs.String("socket", defaultServeSocket(), "laptop serve socket")
 	remote := fs.String("remote-socket", "/tmp/clipwire.sock", "target tunnel socket")
 	tunnels := fs.String("tunnels", defaultTunnelsPath(), "laptop tunnels config file")
+	role := fs.String("role", "", "check only this role: laptop or target (default: detect)")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *role != "" && *role != "laptop" && *role != "target" {
+		fmt.Fprintln(os.Stderr, "clipwire doctor: --role must be laptop or target")
 		return 2
 	}
 	if fs.NArg() != 0 {
@@ -249,19 +254,23 @@ func runDoctor(args []string) int {
 	given := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	// A stopped daemon removes its socket; a tunnels file still marks the laptop.
-	laptop := laptopSupported && (given["socket"] || exists(*socket) || exists(*tunnels))
-	if laptop {
+	laptop := given["socket"] || (laptopSupported && (exists(*socket) || exists(*tunnels)))
+	target := exists(*remote) || (given["remote-socket"] && !(laptop && laptopSupported))
+	if *role != "" {
+		laptop, target = *role == "laptop", *role == "target"
+	}
+	if laptop && laptopSupported {
 		report.Roles = append(report.Roles, "laptop")
 		report.laptop(*socket, *tunnels, *remote, *image)
-	} else if given["socket"] {
-		report.add("laptop", "daemon /health", "FAIL", "--socket names the laptop daemon's socket, but the daemon runs only on macOS", "on a target use --remote-socket", nil)
+	} else if laptop {
+		report.add("laptop", "daemon /health", "FAIL", "the laptop daemon, which --socket names, runs only on macOS", "on a target use --remote-socket or --role target", nil)
 	}
-	if exists(*remote) || (given["remote-socket"] && !laptop) {
+	if target {
 		report.Roles = append(report.Roles, "target")
 		report.target(*remote, *image)
-	} else if given["remote-socket"] {
+	} else if given["remote-socket"] && *role == "" {
 		// On the laptop the flag names the path its tunnels use on the targets.
-		report.add("target", "socket", "warn", *remote+" does not exist on this machine", "expected on the laptop; if this machine is also a target, connect to it from the laptop", nil)
+		report.add("target", "socket", "warn", *remote+" does not exist on this machine", "expected on the laptop; if this machine is also a target, check that with --role target", nil)
 	}
 	if len(report.Checks) == 0 {
 		report.add("none", "role detection", "warn", "neither a laptop serve socket nor a target tunnel socket was found", "on the laptop run brew services restart clipwire and configure tunnels; on a target connect from the laptop (or set --remote-socket)", nil)

@@ -232,7 +232,9 @@ exists: `$CLIPWIRE_SOCKET`, `~/.clipwire.sock` or a tunnels file for the laptop
 socket is a FAIL: the daemon is not running. Use `--socket`, `--remote-socket`, and
 `--tunnels` for custom paths. A socket you name is checked even if it is missing:
 `--socket` always selects the laptop, and `--remote-socket` the target unless this is
-the laptop, where a missing one is only a warning. It reports `ok`, `warn`, or `FAIL` with fixes, exits
+the laptop, where a missing one is only a warning. Use `--role laptop` or
+`--role target` to check just that role and fail if its socket is missing, for example
+on a Mac that is both. It reports `ok`, `warn`, or `FAIL` with fixes, exits
 1 if any check fails, and supports `--json`. Without `--image` it probes only
 `/health` and `/status`, never requests `/`; a pre-0.2 daemon may itself read the
 clipboard for those paths, which is why doctor rejects non-JSON responses. With
