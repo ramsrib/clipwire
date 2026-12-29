@@ -5,7 +5,7 @@ import (
 	"os"
 )
 
-const version = "0.2.0"
+const version = "0.2.1"
 
 const usage = `clipwire: paste laptop clipboard images on a remote host over SSH.
 
@@ -20,8 +20,8 @@ Usage:
   clipwire pull [--socket PATH] [--dir DIR] [-v]
         Fetch the laptop clipboard PNG and print its saved absolute path.
         --socket  connect socket ($CLIPWIRE_SOCKET or /tmp/clipwire.sock)
-        --dir     directory for the PNG (default system temp directory, where
-                  clips older than 24h are removed; other directories are kept)
+        --dir     directory for the PNG, which is then never cleaned up
+                  (default system temp directory, for at least 24h)
         -v        print socket metadata and stage timings to stderr
 
   clipwire doctor [--image] [--json] [--socket PATH] [--remote-socket PATH]

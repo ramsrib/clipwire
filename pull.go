@@ -162,7 +162,11 @@ func pullImage(socket, dir string, limits requestTimeouts, verbose io.Writer) (s
 		return "", otherError("response was not a PNG (invalid signature)")
 	}
 	saveStarted := time.Now()
-	f, err := os.CreateTemp(dir, savedClipPattern)
+	pattern := keptClipPattern
+	if dir == "" {
+		dir, pattern = os.TempDir(), tempClipPattern
+	}
+	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return "", otherError("creating temp file: %v", err)
 	}
@@ -185,7 +189,7 @@ func pullImage(socket, dir string, limits requestTimeouts, verbose io.Writer) (s
 func runPull(args []string) {
 	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
 	socket := fs.String("socket", defaultPullSocket(), "unix socket to connect to")
-	dir := fs.String("dir", os.TempDir(), "directory for the saved PNG")
+	dir := fs.String("dir", "", "directory to keep the PNG in (default: the system temp directory, for a day)")
 	verbose := fs.Bool("v", false, "print socket metadata and stage timings")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
@@ -198,9 +202,8 @@ func runPull(args []string) {
 	if *verbose {
 		diagnostics = os.Stderr
 	}
-	// A directory the user chose holds images they meant to keep.
-	if *dir == os.TempDir() {
-		pruneOldClips(*dir)
+	if *dir == "" {
+		pruneOldClips(os.TempDir())
 	}
 	name, err := pullImage(*socket, *dir, defaultTimeouts, diagnostics)
 	if err != nil {
@@ -214,22 +217,26 @@ func runPull(args []string) {
 	fmt.Println(name)
 }
 
-// Saved clips carry clipwire's own name, so that cleanup can tell them from
-// other files in a shared temp directory. savedClip matches what os.CreateTemp
-// makes of the pattern.
-const savedClipPattern = "clipwire-*.png"
+// The name alone says whether cleanup may delete an image: only a pull without
+// --dir uses clipwire's own name. An image saved with --dir is the user's to
+// keep, whichever directory that is, and so is any other tool's file.
+// tempClip matches what os.CreateTemp makes of tempClipPattern.
+const (
+	tempClipPattern = "clipwire-*.png"
+	keptClipPattern = "clip-*.png"
+)
 
-var savedClip = regexp.MustCompile(`^clipwire-[0-9]+\.png$`)
+var tempClip = regexp.MustCompile(`^clipwire-[0-9]+\.png$`)
 
-// pruneOldClips removes saved clips older than 24h (best-effort).
+// pruneOldClips removes temporary clips older than 24h (best-effort).
 func pruneOldClips(dir string) {
-	matches, err := filepath.Glob(filepath.Join(dir, savedClipPattern))
+	matches, err := filepath.Glob(filepath.Join(dir, tempClipPattern))
 	if err != nil {
 		return
 	}
 	cutoff := time.Now().Add(-24 * time.Hour)
 	for _, m := range matches {
-		if !savedClip.MatchString(filepath.Base(m)) {
+		if !tempClip.MatchString(filepath.Base(m)) {
 			continue
 		}
 		if info, err := os.Stat(m); err == nil && info.ModTime().Before(cutoff) {

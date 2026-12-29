@@ -219,9 +219,10 @@ clipwire doctor    # laptop and/or target diagnostics, without fetching an image
 clipwire doctor --image --json  # include an image check; machine-readable results
 ```
 
-A pull into the default system temp directory first removes clipwire's saved images
-there (`clipwire-<number>.png`) that are older than 24 hours. Any other directory you choose with `--dir` is
-left alone.
+Without `--dir`, images are temporary: they are named `clipwire-<number>.png`, and
+each such pull first removes those older than 24 hours from the system temp
+directory. With `--dir` they are named `clip-<number>.png` and never removed, even if
+you choose the temp directory itself.
 
 ## Troubleshooting
 
@@ -229,7 +230,9 @@ Run `clipwire doctor` on the target and laptop. It detects roles from what
 exists: `$CLIPWIRE_SOCKET`, `~/.clipwire.sock` or a tunnels file for the laptop
 (macOS only), and `/tmp/clipwire.sock` for the target. A tunnels file without a
 socket is a FAIL: the daemon is not running. Use `--socket`, `--remote-socket`, and
-`--tunnels` for custom paths. It reports `ok`, `warn`, or `FAIL` with fixes, exits
+`--tunnels` for custom paths. A socket you name is checked even if it is missing:
+`--socket` always selects the laptop, and `--remote-socket` the target unless this is
+the laptop, where a missing one is only a warning. It reports `ok`, `warn`, or `FAIL` with fixes, exits
 1 if any check fails, and supports `--json`. Without `--image` it probes only
 `/health` and `/status`, never requests `/`; a pre-0.2 daemon may itself read the
 clipboard for those paths, which is why doctor rejects non-JSON responses. With

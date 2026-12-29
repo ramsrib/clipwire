@@ -122,19 +122,27 @@ func runServe(args []string) error {
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", *socket, err)
 	}
-	defer func() { _ = ln.Close(); _ = os.Remove(*socket) }()
 	if err := os.Chmod(*socket, 0o600); err != nil {
+		_ = ln.Close()
 		return fmt.Errorf("chmod socket: %w", err)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	manager := &tunnelManager{path: *tunnels, local: *socket, remote: *remote}
-	stopped := make(chan struct{})
-	go func() { defer close(stopped); manager.run(ctx) }()
-	srv := &http.Server{Handler: serveHandler(*socket, time.Now(), readClipboardPNG, manager.snapshot)}
-	go func() { <-ctx.Done(); _ = srv.Close() }()
 	fmt.Fprintf(os.Stderr, "clipwire serve: listening on %s\n", *socket)
-	err = srv.Serve(ln)
+	return serveUntilDone(ctx, ln, serveHandler(*socket, time.Now(), readClipboardPNG, manager.snapshot), manager.run)
+}
+
+// Closing the listener also removes its socket. Nothing may remove the path
+// after that: while supervise still winds down, it can belong to a new daemon.
+func serveUntilDone(ctx context.Context, ln net.Listener, handler http.Handler, supervise func(context.Context)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); supervise(ctx) }()
+	srv := &http.Server{Handler: handler}
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	err := srv.Serve(ln)
 	cancel()
 	<-stopped // Reap every watchdog before serve returns on signals or errors.
 	if errors.Is(err, http.ErrServerClosed) {

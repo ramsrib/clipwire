@@ -245,16 +245,25 @@ func runDoctor(args []string) int {
 	}
 	report := doctorReport{App: "clipwire", Version: version, Roles: []string{}, Checks: []doctorCheck{}}
 	exists := func(path string) bool { _, err := os.Stat(path); return !os.IsNotExist(err) }
+	// A socket named on the command line is checked even if it doesn't exist.
+	given := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	// A stopped daemon removes its socket; a tunnels file still marks the laptop.
-	if laptopSupported && (exists(*socket) || exists(*tunnels)) {
+	laptop := laptopSupported && (given["socket"] || exists(*socket) || exists(*tunnels))
+	if laptop {
 		report.Roles = append(report.Roles, "laptop")
 		report.laptop(*socket, *tunnels, *remote, *image)
+	} else if given["socket"] {
+		report.add("laptop", "daemon /health", "FAIL", "--socket names the laptop daemon's socket, but the daemon runs only on macOS", "on a target use --remote-socket", nil)
 	}
-	if exists(*remote) {
+	if exists(*remote) || (given["remote-socket"] && !laptop) {
 		report.Roles = append(report.Roles, "target")
 		report.target(*remote, *image)
+	} else if given["remote-socket"] {
+		// On the laptop the flag names the path its tunnels use on the targets.
+		report.add("target", "socket", "warn", *remote+" does not exist on this machine", "expected on the laptop; if this machine is also a target, connect to it from the laptop", nil)
 	}
-	if len(report.Roles) == 0 {
+	if len(report.Checks) == 0 {
 		report.add("none", "role detection", "warn", "neither a laptop serve socket nor a target tunnel socket was found", "on the laptop run brew services restart clipwire and configure tunnels; on a target connect from the laptop (or set --remote-socket)", nil)
 	}
 	code := 0

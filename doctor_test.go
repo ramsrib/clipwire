@@ -41,7 +41,7 @@ func TestDoctorTarget(t *testing.T) {
 		t.Fatal("unavailable lsof should only warn")
 	}
 	body, err := json.Marshal(r)
-	if err != nil || !strings.Contains(string(body), `"version":"0.2.0"`) {
+	if err != nil || !strings.Contains(string(body), `"version":"0.2.1"`) {
 		t.Fatalf("JSON: %s %v", body, err)
 	}
 	r.Checks = nil

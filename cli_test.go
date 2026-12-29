@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -61,8 +62,9 @@ func TestPullKeepsUserFiles(t *testing.T) {
 		return strings.TrimSpace(stdout)
 	}
 	want := map[string]bool{
-		pull():                                false, // our own image, once it is old
+		pull():                                false, // temporary, once it is old
 		pull("--dir", chosen):                 true,
+		pull("--dir", temp):                   true, // asked for, even in the temp directory
 		filepath.Join(temp, "clip-123.png"):   true, // e.g. an exported video frame
 		filepath.Join(temp, "clip-final.png"): true,
 	}
@@ -77,6 +79,7 @@ func TestPullKeepsUserFiles(t *testing.T) {
 	}
 	pull()
 	pull("--dir", chosen)
+	pull("--dir", temp)
 	for path, kept := range want {
 		if _, err := os.Stat(path); (err == nil) != kept {
 			t.Errorf("%s: kept=%t, want %t", path, err == nil, kept)
@@ -114,8 +117,44 @@ func TestServeRefusesOccupiedPath(t *testing.T) {
 	}
 }
 
-func TestServeReclaimsStaleSocket(t *testing.T) {
+// A daemon can take seconds to stop its tunnels. launchd or a user may start the
+// next one in that time.
+func TestServeReplaced(t *testing.T) {
 	t.Parallel()
+	sock := testSocket(t)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	closeTunnels, stopped := make(chan struct{}), make(chan error, 1)
+	go func() {
+		stopped <- serveUntilDone(ctx, ln, http.NotFoundHandler(), func(ctx context.Context) { <-ctx.Done(); <-closeTunnels })
+	}()
+	stop()
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Lstat(sock); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stopping daemon kept its socket")
+		}
+	}
+	unixServer(t, sock, http.NotFoundHandler())
+	close(closeTunnels)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("replacement lost its socket: %v", err)
+	}
+	conn.Close()
+}
+
+// Not parallel: a child another test is just starting briefly holds a copy of
+// the listener closed here, and the socket would still answer.
+func TestServeReclaimsStaleSocket(t *testing.T) {
 	sock := testSocket(t)
 	if err := removeStaleSocket(sock); err != nil {
 		t.Fatalf("missing path: %v", err)
@@ -171,6 +210,46 @@ func TestDoctorLaptop(t *testing.T) {
 			t.Fatalf("with --image: exit %d: %+v", code, checks)
 		}
 	})
+}
+
+func TestDoctorNamedSocket(t *testing.T) {
+	t.Parallel()
+	tunnels := filepath.Join(t.TempDir(), "tunnels")
+	writeFile(t, tunnels, "# no aliases\n", 0o600)
+	missing := testSocket(t)
+	laptopDetail := "not running: " + missing
+	if !laptopSupported {
+		laptopDetail = "only on macOS"
+	}
+	for _, tc := range []struct {
+		name, role, result, detail string
+		args                       []string
+		code                       int
+		laptopOnly                 bool
+	}{
+		{"laptop socket", "laptop", "FAIL", laptopDetail, []string{"--socket", missing}, 1, false},
+		{"target socket", "target", "FAIL", missing, []string{"--remote-socket", missing}, 1, false},
+		// The laptop is told the path its tunnels use on the targets.
+		{"target socket on the laptop", "target", "warn", missing, []string{"--remote-socket", missing, "--tunnels", tunnels}, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.laptopOnly && !laptopSupported {
+				t.Skip("the laptop role is macOS only")
+			}
+			code, stdout, stderr := runCLI(t, nil, append([]string{"doctor", "--json"}, tc.args...)...)
+			var report doctorReport
+			if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+				t.Fatalf("%v: %s %s", err, stdout, stderr)
+			}
+			found := false
+			for _, check := range report.Checks {
+				found = found || (check.Role == tc.role && check.Result == tc.result && strings.Contains(check.Detail, tc.detail) && check.Fix != "")
+			}
+			if code != tc.code || !found {
+				t.Fatalf("exit %d: %s", code, stdout)
+			}
+		})
+	}
 }
 
 // launchctl load can exit 0 when launchd refuses the job.
