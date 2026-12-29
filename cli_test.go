@@ -215,7 +215,7 @@ func tmuxBinding(t *testing.T, path string) string {
 	return ""
 }
 
-func TestTmuxBindingFindsPushedBinary(t *testing.T) {
+func TestTmuxBinding(t *testing.T) {
 	t.Parallel()
 	line := tmuxBinding(t, "install/clipwire.tmux")
 	if readme := tmuxBinding(t, "README.md"); readme != line {
@@ -223,19 +223,31 @@ func TestTmuxBindingFindsPushedBinary(t *testing.T) {
 	}
 	home := t.TempDir()
 	// tmux itself may be only in Homebrew's directory, too.
-	writeFile(t, filepath.Join(home, "brew/tmux"), "#!/bin/sh\necho \"$@\"\n", 0o700)
+	writeFile(t, filepath.Join(home, "brew/tmux"), "#!/bin/sh\n"+
+		"case \" $* \" in *' -l '*) echo 'display-message: unknown flag -l' >&2; exit 1 ;; esac\n"+ // tmux 3.3a
+		"echo \"$@\"\n", 0o700)
 	body := strings.TrimSuffix(strings.TrimPrefix(line, "bind-key C-v run-shell '"), "'")
 	// Keep the test host's own Homebrew out of reach.
 	body = strings.ReplaceAll(body, "/opt/homebrew/bin", home+"/brew")
 	// setup.sh push installs to ~/.local/bin. A copy left there must not win over
 	// a later install.
-	for _, dir := range []string{".local/bin", "go/bin"} {
-		writeFile(t, filepath.Join(home, dir, "clipwire"), "#!/bin/sh\necho /from/"+dir+".png\n", 0o700)
+	press := func(dir, script string) string {
+		writeFile(t, filepath.Join(home, dir, "clipwire"), "#!/bin/sh\n"+script+"\n", 0o700)
 		cmd := exec.Command("sh", "-c", body)
 		cmd.Env = []string{"HOME=" + home, "TMPDIR=" + home, "PATH=/usr/bin:/bin"}
 		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "send-keys") || !strings.Contains(string(out), "/from/"+dir+".png") {
-			t.Fatalf("want the %s copy: %v: %s", dir, err, out)
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
 		}
+		return string(out)
+	}
+	for _, dir := range []string{".local/bin", "go/bin"} {
+		if out := press(dir, "echo /from/"+dir+".png"); !strings.Contains(out, "send-keys") || !strings.Contains(out, "/from/"+dir+".png") {
+			t.Fatalf("want the %s copy: %s", dir, out)
+		}
+	}
+	// tmux expands # and % in a message unless they are doubled.
+	if out := press("go/bin", "echo 'clipwire: 100% #S' >&2; exit 3"); !strings.Contains(out, "display-message") || !strings.Contains(out, "clipwire: 100%% ##S") {
+		t.Fatalf("pull error not shown: %s", out)
 	}
 }

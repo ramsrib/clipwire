@@ -193,7 +193,7 @@ Add a binding **on the machine where tmux runs** (the remote / paste target): co
 ```tmux
 # prefix + C-v: pull the laptop's clipboard image over the SSH reverse tunnel and
 # type the saved file path into the focused pane (so a CLI agent can read it).
-bind-key C-v run-shell 'PATH="$HOME/go/bin:/opt/homebrew/bin:$PATH:$HOME/.local/bin"; e=$(mktemp) && if p=$(clipwire pull 2>"$e"); then tmux send-keys -t "#{pane_id}" " $p "; else tmux display-message -c "#{client_name}" -d 5000 -l "$(head -c 300 "$e")"; fi; rm -f "$e"'
+bind-key C-v run-shell 'PATH="$HOME/go/bin:/opt/homebrew/bin:$PATH:$HOME/.local/bin"; e=$(mktemp) && if p=$(clipwire pull 2>"$e"); then tmux send-keys -t "#{pane_id}" " $p "; else tmux display-message -c "#{client_name}" -d 5000 "$(head -c 300 "$e" | sed "s/[##%]/&&/g")"; fi; rm -f "$e"'
 ```
 
 Then: copy an image on your laptop → in the remote pane press **`prefix + C-v`** → the
@@ -203,6 +203,7 @@ image path lands in your prompt.
 - **Why set `PATH`?** The binding runs both `clipwire` and `tmux`. tmux `run-shell` uses
   a non-login shell that may not have Homebrew (`/opt/homebrew/bin`), `~/go/bin` or
   `~/.local/bin` (`setup.sh push`) on `PATH`.
+- The binding needs tmux 3.2 or later.
 - A failed pull types nothing into the pane; tmux displays the error for 5 seconds.
   `clipwire pull` exits **3** = no image, **4** = daemon unreachable, **5** = other
   response or file error.

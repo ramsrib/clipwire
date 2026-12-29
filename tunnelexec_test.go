@@ -167,6 +167,8 @@ func TestWatchdog(t *testing.T) {
 const fakeSSH = `#!/bin/sh
 dir=$(dirname "$0")
 for arg; do
+	[ "$previous" = -R ] && mapping=$arg
+	previous=$arg
 	case $arg in
 	ControlPath=*) control=${arg#*=} ;;
 	ClearAllForwardings=yes) cleared=1 ;;
@@ -175,6 +177,8 @@ for arg; do
 	esac
 done
 if [ -n "$forward" ]; then
+	# The real ssh exits 0 without forwarding anything if no -R is given.
+	[ "$mapping" = /remote.sock:/local.sock ] || { echo "wrong forward: $mapping" >&2; exit 255; }
 	[ -e "$dir/refuse" ] || exit 0
 	echo "remote port forwarding failed" >&2
 	exit 255
