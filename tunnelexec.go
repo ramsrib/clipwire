@@ -25,7 +25,12 @@ func commandExitCode(err error) int {
 
 // The stdin pipe is a lease held only by serve. Kernel EOF on its death also
 // terminates ssh, including when serve cannot run any shutdown handlers.
+// For the same reason it, not serve, removes the directory given with --remove.
 func runTunnelExec(args []string) int {
+	if len(args) > 1 && args[0] == "--remove" {
+		defer os.RemoveAll(args[1])
+		args = args[2:]
+	}
 	if len(args) < 2 || args[0] != "--" {
 		return 2
 	}

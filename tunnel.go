@@ -160,7 +160,7 @@ func startTunnel(ssh, alias, local, remote string) (*tunnelProcess, error) {
 		return nil, err
 	}
 	control := filepath.Join(controlDir, "ctl")
-	args := []string{"_tunnel-exec", "--", ssh}
+	args := []string{"_tunnel-exec", "--remove", controlDir, "--", ssh}
 	for _, option := range []string{"ControlMaster=yes", "ControlPath=" + control, "ControlPersist=no", "ClearAllForwardings=yes", "RemoteCommand=none", "PermitLocalCommand=no", "ForwardAgent=no", "ForwardX11=no", "ServerAliveInterval=10", "ServerAliveCountMax=3", "ConnectTimeout=10", "BatchMode=yes", "RequestTTY=no"} {
 		args = append(args, "-o", option)
 	}
@@ -200,7 +200,6 @@ func startTunnel(ssh, alias, local, remote string) (*tunnelProcess, error) {
 		if failed := <-forward; failed != 0 {
 			code = failed
 		}
-		_ = os.RemoveAll(controlDir)
 		p.done <- tunnelExit{time.Now(), code}
 	}()
 	return p, nil

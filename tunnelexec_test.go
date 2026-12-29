@@ -34,6 +34,11 @@ func TestTunnelHelper(t *testing.T) {
 	switch args[0] {
 	case "watchdog":
 		os.Exit(runTunnelExec(append([]string{"--"}, args[1:]...)))
+	case "serve":
+		if _, err := startTunnel(args[1], "alias", "/local.sock", "/remote.sock"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
 	case "exit":
 		fmt.Fprintln(os.Stderr, "child error")
 		os.Exit(37)
@@ -180,8 +185,42 @@ until [ -e "$dir/online" ]; do sleep 0.02; done
 # ssh adds a 17-byte suffix while binding; Darwin's limit is 103 bytes.
 [ ${#control} -le 86 ] || { echo "ControlPath too long" >&2; exit 255; }
 : >"$control"
+echo "$control" >"$dir/control"
 exec cat >/dev/null
 `
+
+// SIGKILL gives serve no chance to clean up after its tunnels.
+func TestKilledServeLeavesNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, dir+"/ssh", fakeSSH, 0o700)
+	writeFile(t, dir+"/online", "", 0o600)
+	cmd := exec.Command(os.Args[0], append(helperArgs("serve"), dir+"/ssh")...)
+	cmd.Env = append(os.Environ(), "CLIPWIRE_TEST_HELPER=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor := func(what string, done func() bool) {
+		for deadline := time.Now().Add(5 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				_ = cmd.Process.Kill()
+				t.Fatal("timed out: " + what)
+			}
+		}
+	}
+	var control string
+	waitFor("tunnel start", func() bool {
+		data, _ := os.ReadFile(dir + "/control")
+		control = strings.TrimSpace(string(data))
+		return control != ""
+	})
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	waitFor("removal of "+filepath.Dir(control), func() bool {
+		_, err := os.Stat(filepath.Dir(control))
+		return os.IsNotExist(err)
+	})
+}
 
 func startFakeTunnel(t *testing.T) (*tunnelProcess, string) {
 	t.Helper()
